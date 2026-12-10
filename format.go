@@ -36,6 +36,22 @@ func aliasInfo(alias Alias) string {
 		alias.Name, path, alias.Blocked, env, args)
 }
 
+func envName(env Env) string {
+	return nameOrDash(env.Name)
+}
+
+func aliasName(alias Alias) string {
+	return nameOrDash(alias.Name)
+}
+
+func nameOrDash(name string) string {
+	if name == "" {
+		return "-"
+	}
+
+	return name
+}
+
 // 大小写
 func plural(n int, one, many string) string {
 	if n == 1 {
@@ -50,7 +66,7 @@ func indent(s string) string {
 	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
 }
 
-func printSection[T any](first *bool, title string, items []T, render func(T) string) {
+func printSection[T any](first *bool, title string, items []T, render func(T) string, spaced bool) {
 	if !*first {
 		fmt.Println()
 	}
@@ -63,7 +79,7 @@ func printSection[T any](first *bool, title string, items []T, render func(T) st
 	}
 
 	for i, item := range items {
-		if i > 0 {
+		if spaced && i > 0 {
 			fmt.Println()
 		}
 		fmt.Println(indent(render(item)))

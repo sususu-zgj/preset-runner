@@ -74,11 +74,12 @@ The final command is `env path + alias path + args`. An empty env is skipped.
 ### Listing
 
 ```text
-prun list [--env] [--alias] [--bad]
+prun list [--env] [--alias] [--bad] [--detail]
 
   --env      List envs only
   --alias    List aliases only
   --bad      Also list invalid entries
+  --detail   Show full details instead of names only
 ```
 
 ### Envs

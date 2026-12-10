@@ -147,10 +147,11 @@ Running an alias:
   --default-args            Keep the alias default args even when --args is given, the alias default args are prepended to the given args
 
 Listing:
-  prun list [--env] [--alias] [--bad]
+  prun list [--env] [--alias] [--bad] [--detail]
     --env                   Only envs
     --alias                 Only aliases
     --bad                   Also list invalid entries
+    --detail                Show full details instead of names only
 
 Environments:
   prun env info <name>
@@ -194,6 +195,7 @@ func list(args []string) error {
 	parser.SetOption(Option{Name: "--env"})
 	parser.SetOption(Option{Name: "--alias"})
 	parser.SetOption(Option{Name: "--bad"})
+	parser.SetOption(Option{Name: "--detail"})
 
 	parsed, err := parser.Parse(args)
 	if err != nil {
@@ -204,6 +206,7 @@ func list(args []string) error {
 	}
 
 	lsEnv, lsAlias, withBad := parsed.HasFlag("--env"), parsed.HasFlag("--alias"), parsed.HasFlag("--bad")
+	withDetail := parsed.HasFlag("--detail")
 
 	configPath, err := resolvePath("")
 	if err != nil {
@@ -216,6 +219,11 @@ func list(args []string) error {
 
 	showEnv := !lsAlias || lsEnv
 	showAlias := !lsEnv || lsAlias
+
+	envRender, aliasRender := envName, aliasName
+	if withDetail {
+		envRender, aliasRender = envInfo, aliasInfo
+	}
 
 	lsCmd := "prun list"
 	if lsEnv && !lsAlias {
@@ -231,11 +239,11 @@ func list(args []string) error {
 		envs, badEnvs := rc.Envs(), rc.BadEnvs()
 		envCount = len(envs)
 
-		printSection(&firstSection, "env:", envs, envInfo)
+		printSection(&firstSection, "env:", envs, envRender, withDetail)
 
 		if withBad {
 			envCount += len(badEnvs)
-			printSection(&firstSection, "bad env:", badEnvs, envInfo)
+			printSection(&firstSection, "bad env:", badEnvs, envRender, withDetail)
 		} else if len(badEnvs) > 0 {
 			hint := fmt.Sprintf("has %s, use %s --bad to see", plural(len(badEnvs), "bad env", "bad envs"), lsCmd)
 			fmt.Println(indent(hint))
@@ -246,11 +254,11 @@ func list(args []string) error {
 		aliases, badAliases := rc.Aliases(), rc.BadAliases()
 		aliasCount = len(aliases)
 
-		printSection(&firstSection, "alias:", aliases, aliasInfo)
+		printSection(&firstSection, "alias:", aliases, aliasRender, withDetail)
 
 		if withBad {
 			aliasCount += len(badAliases)
-			printSection(&firstSection, "bad alias:", badAliases, aliasInfo)
+			printSection(&firstSection, "bad alias:", badAliases, aliasRender, withDetail)
 		} else if len(badAliases) > 0 {
 			hint := fmt.Sprintf("has %s, use %s --bad to see", plural(len(badAliases), "bad alias", "bad aliases"), lsCmd)
 			fmt.Println(indent(hint))

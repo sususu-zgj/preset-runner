@@ -74,11 +74,12 @@ prun <alias> [options]
 ### 列表
 
 ```text
-prun list [--env] [--alias] [--bad]
+prun list [--env] [--alias] [--bad] [--detail]
 
   --env      只列 env
   --alias    只列 alias
   --bad      同时列出无效项
+  --detail   输出完整信息，默认只输出名称
 ```
 
 ### 环境

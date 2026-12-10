@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -381,5 +382,67 @@ func TestAliasAndEnvResolvePath(t *testing.T) {
 	}
 	if a.DefaultEnv != "dev" {
 		t.Errorf("alias default env = %q, want dev", a.DefaultEnv)
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+
+	fn()
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestListOutput(t *testing.T) {
+	dir := t.TempDir()
+	orig := executableDir
+	executableDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { executableDir = orig })
+
+	cfg := `{"version":"v0.1.0","envs":[{"name":"py","path":"a.exe"}],"aliases":[{"name":"tool","path":"b.exe","default.args":["-v"],"default.env":"py"}]}`
+	if err := os.WriteFile(filepath.Join(dir, defaultConfigFile), []byte(cfg), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	names := captureStdout(t, func() {
+		if err := list(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(names, "  py\n") {
+		t.Errorf("list should print env name only, got:\n%s", names)
+	}
+	if !strings.Contains(names, "  tool\n") {
+		t.Errorf("list should print alias name only, got:\n%s", names)
+	}
+	if strings.Contains(names, "path") || strings.Contains(names, "blocked") {
+		t.Errorf("list should not print details without --detail, got:\n%s", names)
+	}
+
+	details := captureStdout(t, func() {
+		if err := list([]string{"--detail"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(details, "name          py") || !strings.Contains(details, "path          a.exe") {
+		t.Errorf("list --detail should print env details, got:\n%s", details)
+	}
+	if !strings.Contains(details, "default.env   py") {
+		t.Errorf("list --detail should print alias details, got:\n%s", details)
 	}
 }
