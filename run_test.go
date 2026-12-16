@@ -73,6 +73,15 @@ const runExecConfig = `{
   ]
 }`
 
+const runMultiAliasConfig = `{
+  "version": "v0.1.0",
+  "envs": [],
+  "aliases": [
+    {"name": "first", "path": "cmd", "blocked": true, "default.args": ["/c", "echo first>>order.txt"]},
+    {"name": "second", "path": "cmd", "blocked": true, "default.args": ["/c", "echo second>>order.txt"]}
+  ]
+}`
+
 func TestRunCommand(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		setupConfigContent(t, runExecConfig)
@@ -95,19 +104,49 @@ func TestRunCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("propagates makeAlias error", func(t *testing.T) {
+	t.Run("second alias unknown propagates makeAlias error", func(t *testing.T) {
 		setupRunConfig(t)
-		wantErrContains(t, runCommand([]string{"build", "extra"}), "unexpected argument")
+		wantErrContains(t, runCommand([]string{"build", "extra"}), `alias "extra" not found`)
 	})
+
+	t.Run("multiple aliases run in order", func(t *testing.T) {
+		setupConfigContent(t, runMultiAliasConfig)
+		if err := runCommand([]string{"first", "second"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		data, err := os.ReadFile("order.txt")
+		if err != nil {
+			t.Fatalf("read order file: %v", err)
+		}
+		got := strings.ReplaceAll(strings.TrimSpace(string(data)), "\r\n", "\n")
+		if got != "first\nsecond" {
+			t.Fatalf("order = %q, want first then second", got)
+		}
+	})
+
+	t.Run("second alias option error before launch", func(t *testing.T) {
+		setupConfigContent(t, runMultiAliasConfig)
+		wantErrContains(t, runCommand([]string{"first", "second", "--nope"}), "unknown option")
+		if _, err := os.Stat("order.txt"); !os.IsNotExist(err) {
+			t.Fatalf("no alias should be launched on parse error, stat err = %v", err)
+		}
+	})
+}
+
+// makeOneAlias 调用 makeAlias 并要求解析不报错。
+func makeOneAlias(t *testing.T, name string, args []string) (Alias, []string) {
+	t.Helper()
+	a, rest, err := makeAlias(name, args)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return a, rest
 }
 
 func TestMakeAlias(t *testing.T) {
 	t.Run("no flags keeps defaults", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", nil)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", nil)
 		if a.Path != "go.exe" || !a.Blocked || !slices.Equal(a.DefaultArgs, []string{"build"}) {
 			t.Fatalf("alias unexpectedly changed: %+v", a)
 		}
@@ -115,28 +154,30 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("unknown alias", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("nope", nil)
+		_, _, err := makeAlias("nope", nil)
 		wantErrContains(t, err, `alias "nope" not found`)
 	})
 
-	t.Run("unexpected positional", func(t *testing.T) {
+	t.Run("returns remaining positional args", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("build", []string{"foo"})
-		wantErrContains(t, err, "unexpected argument")
+		a, rest := makeOneAlias(t, "build", []string{"--block=false", "plain", "--block"})
+		if a.Blocked {
+			t.Fatal("options after the next alias must not apply to the current alias")
+		}
+		if want := []string{"plain", "--block"}; !slices.Equal(rest, want) {
+			t.Fatalf("remaining = %q, want %q", rest, want)
+		}
 	})
 
 	t.Run("unknown option", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("build", []string{"--nope"})
+		_, _, err := makeAlias("build", []string{"--nope"})
 		wantErrContains(t, err, "unknown option")
 	})
 
 	t.Run("env resolves registered env to path", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--env", "prod"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--env", "prod"})
 		if a.DefaultEnv != "/prod" {
 			t.Fatalf("default env = %q, want /prod", a.DefaultEnv)
 		}
@@ -144,10 +185,7 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("unregistered env used as-is", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--env", "literal"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--env", "literal"})
 		if a.DefaultEnv != "literal" {
 			t.Fatalf("default env = %q, want literal", a.DefaultEnv)
 		}
@@ -155,10 +193,7 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("raw-env keeps name", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--env", "prod", "--raw-env"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--env", "prod", "--raw-env"})
 		if a.DefaultEnv != "prod" {
 			t.Fatalf("default env = %q, want prod", a.DefaultEnv)
 		}
@@ -166,36 +201,33 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("reg-env with registered env", func(t *testing.T) {
 		setupRunConfig(t)
-		if _, err := makeAlias("build", []string{"--env", "prod", "--reg-env"}); err != nil {
+		if _, _, err := makeAlias("build", []string{"--env", "prod", "--reg-env"}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
 	t.Run("reg-env without env uses alias default", func(t *testing.T) {
 		setupRunConfig(t)
-		if _, err := makeAlias("build", []string{"--reg-env"}); err != nil {
+		if _, _, err := makeAlias("build", []string{"--reg-env"}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
 	t.Run("reg-env rejects unregistered env", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("build", []string{"--env", "literal", "--reg-env"})
+		_, _, err := makeAlias("build", []string{"--env", "literal", "--reg-env"})
 		wantErrContains(t, err, `env "literal" not found`)
 	})
 
 	t.Run("reg-env conflicts with raw-env", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("build", []string{"--reg-env", "--raw-env"})
+		_, _, err := makeAlias("build", []string{"--reg-env", "--raw-env"})
 		wantErrContains(t, err, "cannot be used with")
 	})
 
 	t.Run("block set true", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("plain", []string{"--block"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "plain", []string{"--block"})
 		if !a.Blocked {
 			t.Fatal("blocked should be true")
 		}
@@ -203,10 +235,7 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("block set false", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--block=false"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--block=false"})
 		if a.Blocked {
 			t.Fatal("blocked should be false")
 		}
@@ -214,27 +243,32 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("invalid block value", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("build", []string{"--block=maybe"})
+		_, _, err := makeAlias("build", []string{"--block=maybe"})
 		wantErrContains(t, err, "invalid boolean value")
 	})
 
 	t.Run("args replace defaults", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--args", "run", "-x"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--args", "run", "-x"})
 		if !slices.Equal(a.DefaultArgs, []string{"run", "-x"}) {
 			t.Fatalf("default args = %q, want [run -x]", a.DefaultArgs)
 		}
 	})
 
+	t.Run("args consumes remaining aliases", func(t *testing.T) {
+		setupRunConfig(t)
+		a, rest := makeOneAlias(t, "build", []string{"--args", "run", "plain"})
+		if !slices.Equal(a.DefaultArgs, []string{"run", "plain"}) {
+			t.Fatalf("default args = %q, want [run plain]", a.DefaultArgs)
+		}
+		if len(rest) != 0 {
+			t.Fatalf("remaining = %q, want empty", rest)
+		}
+	})
+
 	t.Run("args with default-args appends", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--default-args", "--args", "run"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--default-args", "--args", "run"})
 		if !slices.Equal(a.DefaultArgs, []string{"build", "run"}) {
 			t.Fatalf("default args = %q, want [build run]", a.DefaultArgs)
 		}
@@ -242,7 +276,7 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("args does not mutate config", func(t *testing.T) {
 		setupRunConfig(t)
-		if _, err := makeAlias("build", []string{"--args", "run"}); err != nil {
+		if _, _, err := makeAlias("build", []string{"--args", "run"}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if a, _ := loadRunConfig(t).Alias("build"); !slices.Equal(a.DefaultArgs, []string{"build"}) {
@@ -252,10 +286,7 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("empty args sets empty slice", func(t *testing.T) {
 		setupRunConfig(t)
-		a, err := makeAlias("build", []string{"--args"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		a, _ := makeOneAlias(t, "build", []string{"--args"})
 		if len(a.DefaultArgs) != 0 {
 			t.Fatalf("default args = %q, want empty", a.DefaultArgs)
 		}
@@ -263,7 +294,7 @@ func TestMakeAlias(t *testing.T) {
 
 	t.Run("missing env value", func(t *testing.T) {
 		setupRunConfig(t)
-		_, err := makeAlias("build", []string{"--env"})
+		_, _, err := makeAlias("build", []string{"--env"})
 		wantErrContains(t, err, "requires a value")
 	})
 }

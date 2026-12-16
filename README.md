@@ -50,14 +50,14 @@ prun tool
 ## 命令
 
 ```text
-prun <alias> [options]
+prun <alias> [options] [<alias> [options]]...
 prun <command> [subcommand] [options]
 ```
 
 ### 运行 alias
 
 ```text
-prun <alias> [options]
+prun <alias> [options] [<alias> [options]]...
 
   --env <value>        运行环境：优先按 env 名解析，否则当作路径/字面值直接使用
   --raw-env            保留 env 原始值，不做解析
@@ -70,6 +70,8 @@ prun <alias> [options]
 最终执行的命令为：`env 路径 + alias 路径 + 参数`。env 为空时跳过。
 
 `--args` 会吞掉其后的全部参数，其它选项须写在该标志之前。
+
+可以连续给出多个 alias，按给出的顺序依次启动；阻塞模式的 alias 会等待程序退出后再启动下一个。所有 alias 会先全部解析完成，任一解析失败则不会启动任何程序。
 
 ### 列表
 

@@ -125,7 +125,7 @@ func help() {
 	fmt.Printf(`prun - launch programs through preset aliases
 
 Usage:
-  prun <alias> [options]
+  prun <alias> [options] [<alias> [options]]...
   prun <command> [subcommand] [options]
 
 Commands:
@@ -137,8 +137,9 @@ Commands:
   clear                     Clear the config file or invalid entries
 
 Running an alias:
-  prun <alias> [options]
+  prun <alias> [options] [<alias> [options]]...
 
+  Multiple aliases are launched in the given order; a blocked alias waits for its program to exit before the next alias starts.
   --env <value>             Run env: resolved through envs, otherwise used as-is
   --raw-env                 Keep the raw env value instead of resolving it
   --reg-env                 Require the env to be registered; cannot be used with --raw-env
@@ -692,18 +693,28 @@ func argsParser(args []string, currentIndex int) (value any, consumed int, err e
 }
 
 func runCommand(args []string) error {
-	alias, err := makeAlias(args[0], args[1:])
-	if err != nil {
-		return err
+	aliases := []Alias{}
+	for rest := args; len(rest) > 0; {
+		alias, remaining, err := makeAlias(rest[0], rest[1:])
+		if err != nil {
+			return err
+		}
+		aliases = append(aliases, alias)
+		rest = remaining
 	}
-	if err := launch(alias); err != nil {
-		return err
+	for _, alias := range aliases {
+		if err := launch(alias); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func makeAlias(aliasName string, args []string) (alias Alias, err error) {
+// makeAlias 解析 aliasName 及其选项，返回拼装好的 alias 与剩余的位置参数。
+// 剩余的位置参数供调用方交给下一个 alias 继续解析。
+func makeAlias(aliasName string, args []string) (alias Alias, remaining []string, err error) {
 	parser := miniparser.NewMiniParser()
+	parser.StopAtFirstNonOption = true
 	parser.SetOption(Option{Name: "--env", RequiredValue: true})
 	parser.SetOption(Option{Name: "--raw-env"})
 	parser.SetOption(Option{Name: "--reg-env"})
@@ -713,39 +724,36 @@ func makeAlias(aliasName string, args []string) (alias Alias, err error) {
 
 	parsed, err := parser.Parse(args)
 	if err != nil {
-		return alias, err
+		return alias, nil, err
 	}
-	positionalArgs := parsed.PositionalArgs()
-	if len(positionalArgs) > 0 {
-		return alias, fmt.Errorf("unexpected argument %q", positionalArgs[0])
-	}
+	remaining = parsed.PositionalArgs()
 
 	env, hasEnv, err := parsed.StringV("--env")
 	if err != nil {
-		return alias, err
+		return alias, nil, err
 	}
 	regEnv := parsed.HasFlag("--reg-env")
 	rawEnv := parsed.HasFlag("--raw-env")
 	if regEnv && rawEnv {
-		return alias, fmt.Errorf("--reg-env cannot be used with --raw-env")
+		return alias, nil, fmt.Errorf("--reg-env cannot be used with --raw-env")
 	}
 	isBlock, hasBlock, err := parsed.BoolV("--block")
 	if err != nil {
-		return alias, err
+		return alias, nil, err
 	}
 
 	configPath, err := resolvePath("")
 	if err != nil {
-		return alias, err
+		return alias, nil, err
 	}
 	rc := rconfig.NewRunConfig(configPath)
 	if err := rc.Load(); err != nil {
-		return alias, err
+		return alias, nil, err
 	}
 
 	a, exists := rc.Alias(aliasName)
 	if !exists {
-		return alias, fmt.Errorf("alias %q not found", aliasName)
+		return alias, nil, fmt.Errorf("alias %q not found", aliasName)
 	}
 
 	if hasBlock {
@@ -757,7 +765,7 @@ func makeAlias(aliasName string, args []string) (alias Alias, err error) {
 	}
 	if regEnv {
 		if _, exists := rc.Env(a.DefaultEnv); !exists {
-			return alias, fmt.Errorf("env %q not found", a.DefaultEnv)
+			return alias, nil, fmt.Errorf("env %q not found", a.DefaultEnv)
 		}
 	}
 	if !rawEnv {
@@ -768,7 +776,7 @@ func makeAlias(aliasName string, args []string) (alias Alias, err error) {
 
 	argsValue, hasArgs, err := miniparser.CustomV[[]string](parsed, "--args", nil)
 	if err != nil {
-		return alias, err
+		return alias, nil, err
 	}
 	if hasArgs {
 		if parsed.HasFlag("--default-args") {
@@ -777,5 +785,5 @@ func makeAlias(aliasName string, args []string) (alias Alias, err error) {
 			a.DefaultArgs = argsValue
 		}
 	}
-	return a, nil
+	return a, remaining, nil
 }

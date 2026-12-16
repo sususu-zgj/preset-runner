@@ -50,14 +50,14 @@ The configuration is `config.json` in the same directory as the executable. It i
 ## Commands
 
 ```text
-prun <alias> [options]
+prun <alias> [options] [<alias> [options]]...
 prun <command> [subcommand] [options]
 ```
 
 ### Running an alias
 
 ```text
-prun <alias> [options]
+prun <alias> [options] [<alias> [options]]...
 
   --env <value>        Run env: resolved by env name first, otherwise used as a path/literal
   --raw-env            Keep the raw env value without resolving it
@@ -70,6 +70,8 @@ prun <alias> [options]
 The final command is `env path + alias path + args`. An empty env is skipped.
 
 `--args` consumes every later argument, so other options must come before it.
+
+Multiple aliases can be given in a row; they are launched in order, and a blocking alias waits for its program to exit before the next one starts. All aliases are parsed before any is launched, so a parse error starts nothing.
 
 ### Listing
 
